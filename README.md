@@ -39,9 +39,10 @@ Olympus provides the classic building blocks of a cloud, one service at a time:
   Go, Rust, C#/.NET, Ruby), deploy it as an immutable version, and invoke it
   with a JSON event in a resource-constrained Docker container.
 - **Operate it all** — Console, a web console (React SPA + Go gateway) that
-  drives every service from one place: single sign-through via `X-Account-Id`
-  (or a Themis token), one panel per service, browsing and operating real
-  resources end to end.
+  drives every service from one origin: one panel per service, browsing and
+  operating real resources end to end. The SPA sends the selected account as
+  `X-Account-Id` and the Themis JWT as `Authorization: Bearer <token>` on each
+  request; the gateway forwards both to the backends, which enforce policy.
 - **Deploy it anywhere** — install the whole platform into any Kubernetes
   cluster (all services + bundled Postgres/Redis/MinIO) with a single command:
   `deploy/install.sh` on kind/minikube/Docker Desktop, or `--registry` on any
@@ -96,6 +97,29 @@ console, and deploys with one command — but it is not yet a production cloud.
 This list lives here so the state is explicit: treat the platform as an
 exerciseable early-stage system, not a hardened product.
 
+## What this proves
+
+- **Platform breadth in Go**: ten small services on one multi-tenant spine
+  (`accounts → projects → resources`), each with migrations, audit logging,
+  health probes and a consistent HTTP layout.
+- **IAM and authorization design**: AWS-style access keys (only hashes
+  stored), groups/roles/policies with wildcards and explicit-deny precedence,
+  HS256 JWTs, and a shared `authz` middleware that enforces per-action policy
+  on every service and fails closed.
+- **Infrastructure packaging**: testcontainers-based integration suites,
+  Docker Compose per service, a Helm umbrella chart and a one-command
+  installer for kind/minikube/remote clusters; provisioners swap between mock
+  and real data planes (MinIO, Dockerized Postgres/Redis, live Kubernetes API,
+  Docker function execution).
+- **Pragmatic scope control**: the README states plainly what is real and
+  what is a mock — useful evidence of honesty about maturity, not a claim of
+  production readiness.
+
+**What a client could use it for:** a reference or review baseline for
+platform/control-plane design, IAM integration, testcontainers adoption,
+Helm/Kubernetes packaging, or Go service layout. It is not a drop-in
+replacement for a managed cloud.
+
 ## Services
 
 | Service    | Port      | Postgres (host) | What it does                                          | Module                              |
@@ -124,6 +148,104 @@ Read the per-service README for the full API and quick-start:
 - [themis/README.md](themis/README.md)
 - [prometheus/README.md](prometheus/README.md)
 - [console/README.md](console/README.md)
+
+## Architecture at a glance
+
+- **Control plane, one module per service.** Services are independent Go
+  modules that follow the same layout (`cmd/app`, HTTP handlers, `pkg/service`,
+  `pkg/database`, goose migrations, `tests/integration`). Each is configured
+  by environment variables and keeps metadata in Postgres; no session state is
+  held in the process.
+- **Request path.** Browser SPA → console gateway (`:8090`) → `/api/<service>/*`
+  → service. The console is only a reverse proxy and static file server: it
+  forwards the `Authorization` and `X-Account-Id` headers untouched and does
+  not make authorization decisions itself.
+- **Per-service authorization.** Every service wraps its routes with the
+  shared `authz` middleware. Policies are evaluated by Themis, so the policy
+  is central while enforcement is local to each service.
+- **Data planes are pluggable.** `amphora` (local/hybrid/MinIO),
+  `clio` (mock or Dockerized PostgreSQL), `mneme` (mock or Dockerized Redis),
+  `orpheus` (mock or live Kubernetes API via kubeconfig), `prometheus` (mock
+  or Docker executor), and `iris` (Postgres-backed queues/topics with HTTP
+  webhook delivery; no external broker). The bundled platform chart runs one
+  Postgres server, Redis and MinIO for the whole stack.
+
+## Authentication & JWT flow
+
+1. In Themis, create an account/project, a user (or role token), access keys
+   and policies. The access-key secret is returned once; only its SHA-256 hash
+   is stored.
+2. Exchange an access key at Themis `POST /tokens` for a short-lived HS256 JWT
+   signed with `THEMIS_JWT_SECRET`.
+3. Send `Authorization: Bearer <JWT>` (and the account as `X-Account-Id`) to
+   any service, directly or through the console gateway.
+4. The service's `authz` middleware verifies the JWT locally, derives
+   `action = "<service>:<METHOD>"` and `resource = "<request path>"`, and calls
+   Themis `POST /authorize` with the account, project and principal.
+5. Access is **fail closed**: missing/invalid/expired token → `401`, explicit
+   or implicit deny → `403`, Themis unreachable or evaluation error → `503`.
+   On allow, the middleware binds `X-Account-Id` from the token's account
+   claim so handlers scope every row by account and project.
+
+The dev default `THEMIS_JWT_SECRET` is `dev-secret-change-me` and must be the
+same across Themis and every service. Override it (and the database
+credentials) for any real deployment; see `authz/README.md` and
+`themis/README.md` for the full contracts.
+
+## Build, test & deploy
+
+Each service directory is its own Go module (Go 1.25.7; `console` targets
+Go 1.23.3). From a service directory:
+
+```bash
+make up          # start that service's local infra (docker-compose)
+make run         # run the service against it
+make build       # build the binary + go build ./...
+make test        # unit tests (where present)
+make test-it     # testcontainers integration suite (needs Docker)
+make down        # stop local infra
+```
+
+For the console: `cd web && npm ci && npm run build` (writes the SPA into
+`console/web/console`), then `cd console && make build && make test` and
+`make run`. `authz` is a shared library: `cd authz && go test ./...`.
+
+| Service | Directory | `make test` (unit) | `make test-it` (Docker) | Integration infra |
+|---------|-----------|--------------------|-------------------------|-------------------|
+| authz | `authz/` | yes, via `go test ./...` | — | — |
+| amphora | `amphora/` | `cmd/app/test` | yes | Postgres, Redis, MinIO containers |
+| paramdora | `paramdora/` | no test files | yes | Postgres container |
+| hephaestus | `hephaestus/` | no test files | yes | Postgres container |
+| orpheus | `orpheus/` | no test files | yes | Postgres + K3s containers |
+| clio | `clio/` | no test files | yes (DB engine tests need `RUN_DOCKER_TESTS=1`) | Postgres container (+ Dockerized PostgreSQL for live test) |
+| mneme | `mneme/` | no test files | yes (Redis engine tests need `RUN_DOCKER_TESTS=1`) | Postgres container (+ Dockerized Redis for live test) |
+| iris | `iris/` | no test files | yes | Postgres container; webhook receiver is in-process |
+| themis | `themis/` | no test files | yes | Postgres container |
+| prometheus | `prometheus/` | `pkg` unit tests | yes (Docker executor tests need `RUN_DOCKER_TESTS=1`) | Postgres container (+ Docker daemon for live executor) |
+| console | `console/` | no test files | — | — |
+
+`make test-it` for `clio`, `mneme` and `prometheus` runs the default suite;
+the live-engine tests are opt-in with `RUN_DOCKER_TESTS=1` as shown in each
+service README.
+
+**Deploy:**
+
+```bash
+# Whole platform into a local kind/minikube/Docker Desktop cluster
+./deploy/install.sh --context <kube-context>
+
+# Any remote cluster: build + push images to a registry you own
+./deploy/install.sh --context <kube-context> --registry <registry>/<namespace>
+
+# Or install the Helm umbrella chart manually / use prebuilt images
+helm install olympus deploy/helm/olympus -n olympus --create-namespace
+./deploy/install.sh --help
+```
+
+The installer and chart require `kubectl`, `helm` and `docker`; secrets are
+generated once on install. See [deploy/helm/INSTALL.md](deploy/helm/INSTALL.md)
+for values, ingress, secret handling and the bare-VM option. There are no
+published production images or hosted demo in this repository.
 
 ## Shared conventions
 
@@ -200,7 +322,8 @@ first — otherwise the other services fail closed on every request:
 ```bash
 (cd themis && make up && make run)     # IAM + policy engine on :8091
 (cd iris && make up && make run)       # (any service you want on its port)
-(cd console && go run ./cmd/console)   # serves the web UI on :8090
+(cd web && npm ci && npm run build)    # builds SPA into console/web/console
+(cd console && make run)               # serves the web UI on :8090
 ```
 
 Sign in from the console header with a Themis access key (Themis → users → a
