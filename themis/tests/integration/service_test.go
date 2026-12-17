@@ -250,8 +250,18 @@ func TestAccessKeyAndTokenFlow(t *testing.T) {
 		t.Fatalf("unexpected verified subject: %+v", verified)
 	}
 
-	// Tokens are tamper-proof.
-	if _, err := store.JWT.Verify(token[:len(token)-2] + "xx"); err == nil {
+	// Tokens are tamper-proof. Flip the second-to-last character, which is a
+	// fully significant base64url character in the signature, to a guaranteed
+	// different value (the final character contains padding bits, and hardcoding
+	// "xx" can produce the original token unchanged).
+	tampered := []byte(token)
+	i := len(tampered) - 2
+	if tampered[i] == 'x' {
+		tampered[i] = 'y'
+	} else {
+		tampered[i] = 'x'
+	}
+	if _, err := store.JWT.Verify(string(tampered)); err == nil {
 		t.Fatal("expected tampered token to fail verification")
 	}
 }
