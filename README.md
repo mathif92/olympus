@@ -1,5 +1,7 @@
 # Olympus
 
+[![CI](https://github.com/mathif92/olympus/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/mathif92/olympus/actions/workflows/ci.yml)
+
 An on-premise cloud platform, built from a family of small, focused Go
 services. Each service is a self-contained microservice exposing a named,
 HTTP-based API over the same multi-tenant spine: `accounts → projects →
@@ -226,7 +228,13 @@ For the console: `cd web && npm ci && npm run build` (writes the SPA into
 
 `make test-it` for `clio`, `mneme` and `prometheus` runs the default suite;
 the live-engine tests are opt-in with `RUN_DOCKER_TESTS=1` as shown in each
-service README.
+service README. `orpheus`'s live K3s test is opt-in with `RUN_K8S_TESTS=1`.
+
+CI (`.github/workflows/ci.yml`) runs `gofmt`, `go vet`, `go build` and unit
+tests for every module, the default testcontainers integration suite for each
+of the nine services that have one, and the console web build. The opt-in live
+Docker-engine and K3s tests stay local because they need a privileged Docker
+daemon or external network.
 
 **Deploy:**
 

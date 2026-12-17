@@ -41,17 +41,28 @@ func startMinioBackend(t *testing.T) (*pkg.MinioStorageBackend, string, func()) 
 		t.Fatalf("minio endpoint: %v", err)
 	}
 
-	backend, err := pkg.NewMinioStorageBackend(pkg.MinioConfig{
-		Endpoint:  endpoint,
-		AccessKey: minioITUser,
-		SecretKey: minioITPass,
-		Bucket:    "olympus-it",
-		DB:        client,
-	})
-	if err != nil {
-		stop()
-		_ = mc.Terminate(ctx)
-		t.Fatalf("create minio backend: %v", err)
+	var backend *pkg.MinioStorageBackend
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		// The container health endpoint can pass before MinIO has initialized
+		// its bucket subsystem ("Server not initialized yet"). Retry the
+		// bucket check/creation briefly instead of failing the suite.
+		backend, err = pkg.NewMinioStorageBackend(pkg.MinioConfig{
+			Endpoint:  endpoint,
+			AccessKey: minioITUser,
+			SecretKey: minioITPass,
+			Bucket:    "olympus-it",
+			DB:        client,
+		})
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			stop()
+			_ = mc.Terminate(ctx)
+			t.Fatalf("create minio backend: %v", err)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 
 	return backend, endpoint, func() {
