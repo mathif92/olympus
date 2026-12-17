@@ -86,7 +86,16 @@ jobs:
           cache: true
           cache-dependency-path: ${{ matrix.module }}/go.sum
       - name: Integration tests (testcontainers; needs Docker)
-        run: make test-it
+        run: |
+          set -o pipefail
+          make test-it 2>&1 | tee /tmp/test-it.log
+      - name: Show failure details
+        if: failure()
+        run: |
+          if [ -f /tmp/test-it.log ]; then
+            msg="$(tail -n 80 /tmp/test-it.log | tr -d '\r' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error::$msg"
+          fi
 
   web:
     name: web console
