@@ -22,7 +22,9 @@ spec:
     spec:
       containers:
         - name: minio
-          image: minio/minio:latest
+          # Official MinIO images were removed from Docker Hub in Oct 2025;
+          # this is a pinned community rebuild of the last release.
+          image: coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
           imagePullPolicy: IfNotPresent
           # Distributed server mode; each replica owns a PVC for its data.
           command: ["/bin/sh", "-c"]

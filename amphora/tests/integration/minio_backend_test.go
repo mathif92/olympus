@@ -15,6 +15,10 @@ import (
 const (
 	minioITUser = "minioadmin"
 	minioITPass = "minioadmin"
+	// MinIO moved to source-only distribution in Oct 2025 and removed the
+	// official Docker Hub images. Use a pinned community rebuild of the last
+	// release instead of the deleted minio/minio repository.
+	minioImage = "coollabsio/minio:RELEASE.2025-10-15T17-29-55Z"
 )
 
 // startMinioBackend boots a Postgres+Redis stack and a real MinIO container,
@@ -25,7 +29,7 @@ func startMinioBackend(t *testing.T) (*pkg.MinioStorageBackend, string, func()) 
 
 	client, stop := startInfra(t)
 
-	mc, err := tcMinio.Run(ctx, "minio/minio:latest",
+	mc, err := tcMinio.Run(ctx, minioImage,
 		tcMinio.WithUsername(minioITUser),
 		tcMinio.WithPassword(minioITPass),
 	)

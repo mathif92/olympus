@@ -111,6 +111,11 @@ make test-it         # or: go test -v ./tests/integration/...
 The integration suite applies the goose migrations and exercises the hybrid and
 MinIO backends end-to-end, including reconciliation of orphaned/drifted objects.
 
+> **MinIO image note:** MinIO switched to source-only distribution in Oct 2025
+> and removed the official `minio/minio` Docker Hub images. The compose file,
+> Helm charts and integration tests therefore pin the community rebuild
+> `coollabsio/minio:RELEASE.2025-10-15T17-29-55Z` (the last MinIO release).
+
 ## Database migrations
 
 Migrations are managed with [goose](https://github.com/pressly/goose) and are

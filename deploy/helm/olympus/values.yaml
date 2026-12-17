@@ -67,8 +67,10 @@ redis:
 
 minio:
   enabled: true
-  image: minio/minio
-  tag: RELEASE.2025-04-22T22-12-26Z
+  # Official MinIO images were removed from Docker Hub in Oct 2025; this is a
+  # pinned community rebuild of the last release.
+  image: coollabsio/minio
+  tag: RELEASE.2025-10-15T17-29-55Z
   distributedNodes: 1
   storageSize: 10Gi
   storageClass: ""
